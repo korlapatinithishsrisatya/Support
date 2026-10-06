@@ -3,8 +3,11 @@ import { User, Client, Ticket, Task, AuditLog, TicketPriority, TaskStatus } from
 import { formatDate } from "../utils";
 import { 
   Users, ClipboardCheck, AlertTriangle, Play, CheckCircle2, TrendingUp, Search, 
-  BarChart4, ArrowUpRight, ShieldCheck, Mail, ShieldAlert, Award, Stars
+  BarChart4, ArrowUpRight, ShieldCheck, Mail, ShieldAlert, Award, Stars, LayoutDashboard,
+  Calendar as CalendarIcon
 } from "lucide-react";
+import HomeDashboard from "./HomeDashboard";
+import DeadlineCalendar from "./DeadlineCalendar";
 
 interface ManagerDashboardProps {
   currentManager: User;
@@ -23,10 +26,10 @@ export default function ManagerDashboard({
   tasks,
   auditLogs,
 }: ManagerDashboardProps) {
-  const [activeSubTab, setActiveSubTab] = useState<"team" | "escalations" | "department">("team");
+  const [activeSubTab, setActiveSubTab] = useState<"dashboard" | "calendar" | "team" | "escalations" | "department">("dashboard");
   const [staffFilter, setStaffFilter] = useState("all");
 
-  // Teammates supervised by this manager (Robert Chen supervises David Kim)
+  // Teammates supervised by this manager
   const teammates = systemUsers.filter((u) => u.managerId === currentManager.id);
   const teammateIds = teammates.map((t) => t.id);
 
@@ -45,9 +48,9 @@ export default function ManagerDashboard({
     ? Math.round((totalCompletedCount / totalAssignedCount) * 100) 
     : 100;
 
-  const escalatedTasks = supervisedTasks.filter((t) => t.status === "Escalated" || t.escalationStatus === "Yes");
+  const escalatedTasks = supervisedTasks.filter((t) => (t.status === "Escalated" || t.escalationStatus === "Yes") && t.status !== "Completed");
   const overdueTasks = supervisedTasks.filter(
-    (t) => t.status === "Overdue" || (t.status !== "Completed" && new Date(t.dueDate) < new Date("2026-06-16"))
+    (t) => t.status !== "Completed" && (t.status === "Overdue" || t.isOverdue)
   );
 
   const resolvedTickets = supervisedTickets.filter((t) => t.status === "Resolved" || t.status === "Closed");
@@ -55,7 +58,18 @@ export default function ManagerDashboard({
     ? Math.round((resolvedTickets.length / supervisedTickets.length) * 100)
     : 100;
 
-  // Render a detailed productivity index score for David Kim
+  // Real client satisfaction rating based on supervised tickets
+  const ratedTickets = supervisedTickets.filter(
+    (t) => typeof t.satisfactionRating === "number" && t.satisfactionRating > 0
+  );
+  const avgSatisfaction = ratedTickets.length > 0
+    ? (ratedTickets.reduce((sum, t) => sum + (t.satisfactionRating || 0), 0) / ratedTickets.length).toFixed(1)
+    : null;
+  const satisfactionPercent = avgSatisfaction
+    ? Math.round((parseFloat(avgSatisfaction) / 5) * 100)
+    : 0;
+
+  // Render a detailed productivity index score for supervised team members
   // Productivity Level is based on (Tasks Completed + Tickets Resolved) - (Overdue Escalations * 1.5)
   const computeProductivityScore = (userId: string) => {
     const doneT = tasks.filter((t) => t.assignedTo === userId && t.status === "Completed").length;
@@ -161,6 +175,24 @@ export default function ManagerDashboard({
       {/* Internal Tab selectors */}
       <div className="flex items-center gap-1.5 border-b border-zinc-150 pb-2">
         <button
+          onClick={() => setActiveSubTab("dashboard")}
+          className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition uppercase duration-150 tracking-wider flex items-center gap-1.5 ${
+            activeSubTab === "dashboard" ? "bg-zinc-950 text-white" : "text-zinc-500 hover:bg-zinc-50"
+          }`}
+        >
+          <LayoutDashboard size={14} />
+          <span>Dashboard Overview</span>
+        </button>
+        <button
+          onClick={() => setActiveSubTab("calendar")}
+          className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition uppercase duration-150 tracking-wider flex items-center gap-1.5 ${
+            activeSubTab === "calendar" ? "bg-zinc-950 text-white" : "text-zinc-500 hover:bg-zinc-50"
+          }`}
+        >
+          <CalendarIcon size={14} />
+          <span>Deadline Calendar</span>
+        </button>
+        <button
           onClick={() => setActiveSubTab("team")}
           className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition uppercase duration-150 tracking-wider ${
             activeSubTab === "team" ? "bg-zinc-950 text-white" : "text-zinc-500 hover:bg-zinc-50"
@@ -190,6 +222,27 @@ export default function ManagerDashboard({
           Team Productivity scoring
         </button>
       </div>
+
+      {/* Dashboard Overview */}
+      {activeSubTab === "dashboard" && (
+        <HomeDashboard
+          clients={clients}
+          users={systemUsers}
+          tickets={tickets}
+          tasks={tasks}
+        />
+      )}
+
+      {/* Deadline Calendar */}
+      {activeSubTab === "calendar" && (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          <DeadlineCalendar
+            currentUserRole="Manager"
+            currentUserId={currentManager.id}
+            currentUserName={currentManager.fullName}
+          />
+        </div>
+      )}
 
       {/* TEAM MEMBERS WORKLOAD OVERVIEW */}
       {activeSubTab === "team" && (
@@ -313,7 +366,7 @@ export default function ManagerDashboard({
                         <span className="inline-block rounded bg-red-600 px-2 py-0.5 text-[9px] font-bold text-white font-mono uppercase animate-pulse">
                           Escalated status
                         </span>
-                        <div className="text-[9px] text-zinc-400 font-mono">Logged: 2026-06-16</div>
+                        <div className="text-[9px] text-zinc-400 font-mono">Created: {formatDate(t.createdDate)}</div>
                       </div>
                     </div>
                   );
@@ -391,20 +444,24 @@ export default function ManagerDashboard({
                 <div className="p-3.5 rounded-xl border border-zinc-150 space-y-1 bg-white">
                   <div className="flex items-center justify-between text-[11px] font-medium text-zinc-650">
                     <span>Client Satisfaction Support Rating</span>
-                    <span className="font-bold text-zinc-900">4.8 / 5.0</span>
+                    <span className="font-bold text-zinc-900">
+                      {avgSatisfaction ? `${avgSatisfaction} / 5.0` : "No ratings yet"}
+                    </span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-zinc-100">
-                    <div className="h-full rounded-full bg-amber-500" style={{ width: `96%` }}></div>
+                    <div className="h-full rounded-full bg-amber-500" style={{ width: `${satisfactionPercent}%` }}></div>
                   </div>
                 </div>
 
                 <div className="p-3.5 rounded-xl border border-zinc-150 bg-sky-50/20 text-sky-850 p-4 space-y-2">
                   <p className="font-semibold text-xs flex items-center gap-1.5">
                     <Award className="h-4 w-4 text-amber-500" />
-                    <span>Compliance Recognition Record</span>
+                    <span>Department Operational Summary</span>
                   </p>
                   <p className="text-[11px] text-zinc-600 leading-normal">
-                    David Kim achieved the June SLA Service Target with 100% gateway deployment uptime on June 15, logging compliance certificate renew metrics.
+                    {teammates.length > 0
+                      ? `${teammates.length} supervised team member(s) managing ${supervisedTasks.length} active task(s) and ${supervisedTickets.length} ticket(s) with ${onTimeTaskRate}% on-time completion.`
+                      : "No subordinates assigned to this supervisory department yet."}
                   </p>
                 </div>
 
